@@ -12,6 +12,7 @@ import { DiscordRequest } from './utils.js';
 import { drawCardsFromDeck, getPokerCardByNumber, getNewPokerDeck, shuffleDeck, discardCardsFromDeck } from './features/deck.js';
 import { getNewQuietYearDeck, getQuietYearCardByNumber, getNewFleetingYearDeck } from './features/quiet-year.js';
 import { parseRollExpression } from './features/dice.js';
+import { google } from 'googleapis';
 
 // Create an express app
 const app = express();
@@ -21,6 +22,19 @@ const PORT = process.env.PORT || 3000;
 const deck = { type: "poker", cards: getNewPokerDeck() };
 shuffleDeck(deck);
 let quietYearGame = null;
+
+// Google Sheets configuration for the /xp command.
+const SPREADSHEET_ID = '1A7QYNdFEGySYDZPB181c7EHOYJhOMZkoNMah5dhyV-8';
+
+const googleAuth = new google.auth.GoogleAuth({
+    keyFile: process.env.GOOGLE_APPLICATION_CREDENTIALS,
+    scopes: ['https://www.googleapis.com/auth/spreadsheets'],
+});
+
+const sheets = google.sheets({
+    version: 'v4',
+    auth: googleAuth,
+});
 
 /**
  * Interactions endpoint URL where Discord will send HTTP requests
@@ -110,6 +124,216 @@ app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async fun
                     flags: InteractionResponseFlags.SUPPRESS_NOTIFICATIONS,
                 },
             });
+        }
+
+        // "register" command
+        if (name === 'register') {
+            // Get the Discord user running the command.
+            const user = req.body.member?.user || req.body.user;
+
+            if (!user?.username) {
+                return res.send({
+                    type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+                    data: {
+                        content: 'I could not retrieve your Discord username.',
+                        flags: InteractionResponseFlags.EPHEMERAL,
+                    },
+                });
+            }
+
+            // Defer the response privately while accessing Google Sheets.
+            res.send({
+                type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+                data: {
+                    flags: InteractionResponseFlags.EPHEMERAL,
+                },
+            });
+
+            try {
+                // Retrieve the Players tab.
+                const response = await sheets.spreadsheets.values.get({
+                    spreadsheetId: SPREADSHEET_ID,
+                    range: "'Players'!A:ZZ",
+                });
+
+                const rows = response.data.values || [];
+
+                if (rows.length === 0) {
+                    throw new Error('The Players tab does not contain a header row.');
+                }
+
+                // Find the Discord username column by its header.
+                const headers = rows[0].map(header =>
+                    String(header || '').trim().toLowerCase()
+                );
+
+                const discordCol = headers.indexOf('discord username');
+
+                if (discordCol === -1) {
+                    throw new Error('Could not find the Discord username column.');
+                }
+
+                const username = user.username.trim();
+
+                // Check whether this Discord username is already registered.
+                const existingPlayer = rows.slice(1).find(row =>
+                    String(row[discordCol] || '').trim().toLowerCase() ===
+                    username.toLowerCase()
+                );
+
+                if (existingPlayer) {
+                    await DiscordRequest(
+                        `webhooks/${process.env.APP_ID}/${req.body.token}`,
+                        {
+                            method: 'POST',
+                            body: {
+                                content: `You're already registered as **${username}**.`,
+                                flags: InteractionResponseFlags.EPHEMERAL,
+                            },
+                        }
+                    );
+
+                    return;
+                }
+
+                // Create a blank row, placing the username in the correct column.
+                const newRow = Array(headers.length).fill('');
+                newRow[discordCol] = username;
+
+                // Append the new player to the Players tab.
+                await sheets.spreadsheets.values.append({
+                    spreadsheetId: SPREADSHEET_ID,
+                    range: "'Players'!A:ZZ",
+                    valueInputOption: 'RAW',
+                    insertDataOption: 'INSERT_ROWS',
+                    requestBody: {
+                        values: [newRow],
+                    },
+                });
+
+                // Confirm successful registration.
+                await DiscordRequest(
+                    `webhooks/${process.env.APP_ID}/${req.body.token}`,
+                    {
+                        method: 'POST',
+                        body: {
+                            content: `Successfully registered **${username}** as a player!`,
+                            flags: InteractionResponseFlags.EPHEMERAL,
+                        },
+                    }
+                );
+
+            } catch (err) {
+                console.error('Register command error:', err);
+
+                await DiscordRequest(
+                    `webhooks/${process.env.APP_ID}/${req.body.token}`,
+                    {
+                        method: 'POST',
+                        body: {
+                            content: 'An error occurred while registering your account. Please try again later.',
+                            flags: InteractionResponseFlags.EPHEMERAL,
+                        },
+                    }
+                );
+            }
+
+            return;
+        }
+
+        // "xp" command
+        if (name === 'xp') {
+            const memberOption = options?.find(option => option.name === 'member');
+            const memberId = memberOption?.value;
+
+            // Default to the person running the command.
+            const selectedUser = memberId
+                ? data.resolved?.users?.[memberId]
+                : (req.body.member?.user || req.body.user);
+
+            if (!selectedUser?.username) {
+                return res.send({
+                    type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+                    data: {
+                        content: "I could not retrieve the selected member's Discord username.",
+                        flags: InteractionResponseFlags.EPHEMERAL,
+                    },
+                });
+            }
+
+            // Defer the response privately while retrieving spreadsheet data.
+            res.send({
+                type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+                data: {
+                    flags: InteractionResponseFlags.EPHEMERAL,
+                },
+            });
+
+            try {
+                const response = await sheets.spreadsheets.values.get({
+                    spreadsheetId: SPREADSHEET_ID,
+                    range: "'Players'!A:ZZ",
+                });
+
+                const rows = response.data.values || [];
+
+                if (rows.length < 2) {
+                    throw new Error('No players found.');
+                }
+
+                // Find columns by header.
+                const headers = rows[0].map(header =>
+                    String(header || '').trim().toLowerCase()
+                );
+
+                const discordCol = headers.indexOf('discord username');
+                const xpCol = headers.indexOf('total xp');
+                const levelCol = headers.indexOf('max level');
+
+                if (discordCol === -1 || xpCol === -1 || levelCol === -1) {
+                    throw new Error('Required spreadsheet columns are missing.');
+                }
+
+                // Find the player by Discord username.
+                const username = selectedUser.username.trim().toLowerCase();
+
+                const player = rows.slice(1).find(row =>
+                    String(row[discordCol] || '').trim().toLowerCase() === username
+                );
+
+                const content = player
+                    ? `**XP Statistics: ${selectedUser.username}**\n` +
+                    `Total XP: **${player[xpCol] || 'Not recorded'}**\n` +
+                    `Max Level: **${player[levelCol] || 'Not recorded'}**`
+                    : `I couldn't find **${selectedUser.username}** among the registered players.`;
+
+                await DiscordRequest(
+                    `webhooks/${process.env.APP_ID}/${req.body.token}`,
+                    {
+                        method: 'POST',
+                        body: {
+                            content,
+                            flags: InteractionResponseFlags.EPHEMERAL,
+                        },
+                    }
+                );
+
+            } catch (err) {
+                console.error('XP command error:', err);
+
+                await DiscordRequest(
+                    `webhooks/${process.env.APP_ID}/${req.body.token}`,
+                    {
+                        method: 'POST',
+                        body: {
+                            content: "An error occurred while retrieving the player statistics. Please check Scion's Google Sheets configuration.",
+                            flags: InteractionResponseFlags.EPHEMERAL,
+                        },
+                    }
+                );
+            }
+
+            return;
         }
 
         // "reset-deck" command

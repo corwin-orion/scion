@@ -64,8 +64,6 @@ const ROLL_PRIVATE_COMMAND = {
     ]
 }
 
-
-
 const PR_COMMAND = {
     name: "pr",
     description: 'Roll dice privately',
@@ -107,91 +105,114 @@ const CPR_COMMAND = {
     ]
 }
 
-// Poker deck commands
-const RESET_DECK_COMMAND = {
-    name: 'reset-deck',
-    description: 'Reset the poker deck',
+const REGISTER_COMMAND = {
+    name: 'register',
+    description: 'Register your Discord account as a player.',
     type: 1,
     integration_types: [0, 1],
     contexts: [0, 1, 2],
-
-}
-
-const SHUFFLE_COMMAND = {
-    name: 'shuffle',
-    description: 'Shuffle a poker deck',
-    type: 1,
-    integration_types: [0, 1],
-    contexts: [0, 1, 2],
+    options: [],
 };
 
-const DRAW_COMMAND = {
-    name: 'draw',
-    description: 'Draw a card from the deck',
+const XP_COMMAND = {
+    name: 'xp',
+    description: "Look up a player's total XP and maximum level.",
     type: 1,
     integration_types: [0, 1],
     contexts: [0, 1, 2],
     options: [
         {
-            name: 'number',
-            description: 'Number of cards to draw',
-            type: 4,
-            min_value: 1,
-            max_value: 52
-        }
-    ]
+            name: 'member',
+            description: 'The server member whose XP you want to look up (defaults to you).',
+            required: false,
+            type: 6,
+        },
+    ],
 };
 
-const DISCARD_COMMAND = {
-    name: 'discard',
-    description: 'Discard cards from the top of the deck',
-    type: 1,
-    integration_types: [0, 1],
-    contexts: [0, 1, 2],
-    options: [
-        {
-            name: 'number',
-            description: 'Number of cards to discard',
-            type: 4,
-            min_value: 1,
-            max_value: 52
-        }
-    ]
-}
+// // Poker deck commands
+// const RESET_DECK_COMMAND = {
+//     name: 'reset-deck',
+//     description: 'Reset the poker deck',
+//     type: 1,
+//     integration_types: [0, 1],
+//     contexts: [0, 1, 2],
+// }
 
-const QUIET_YEAR_SETUP_COMMAND = {
-    name: 'quiet-year-setup',
-    description: 'Set up the deck for a game of The Quiet Year',
-    type: 1,
-    integration_types: [0, 1],
-    contexts: [0, 1, 2],
-    options: [
-        {
-            name: 'fleeting',
-            description: 'True = a shorter game',
-            type: 5
-        }
-    ]
-};
+// const SHUFFLE_COMMAND = {
+//     name: 'shuffle',
+//     description: 'Shuffle a poker deck',
+//     type: 1,
+//     integration_types: [0, 1],
+//     contexts: [0, 1, 2],
+// };
 
-const QUIET_YEAR_DISCARD_COMMAND = {
-    name: 'quiet-year-discard',
-    description: 'Discard cards from the top of The Quiet Year game deck',
-    type: 1,
-    integration_types: [0, 1],
-    contexts: [0, 1, 2],
-    options: [
-        {
-            name: 'number',
-            description: 'Number of cards to discard',
-            type: 4,
-            min_value: 1,
-            max_value: 52
-        }
-    ]
-};
+// const DRAW_COMMAND = {
+//     name: 'draw',
+//     description: 'Draw a card from the deck',
+//     type: 1,
+//     integration_types: [0, 1],
+//     contexts: [0, 1, 2],
+//     options: [
+//         {
+//             name: 'number',
+//             description: 'Number of cards to draw',
+//             type: 4,
+//             min_value: 1,
+//             max_value: 52
+//         }
+//     ]
+// };
 
-// const ALL_COMMANDS = [ROLL_COMMAND, R_COMMAND, ROLL_PRIVATE_COMMAND, RESET_DECK_COMMAND, SHUFFLE_COMMAND, DRAW_COMMAND, DISCARD_COMMAND, QUIET_YEAR_SETUP_COMMAND, QUIET_YEAR_DISCARD_COMMAND];
-const ALL_COMMANDS = [ROLL_COMMAND, R_COMMAND, PR_COMMAND, CPR_COMMAND]
+// const DISCARD_COMMAND = {
+//     name: 'discard',
+//     description: 'Discard cards from the top of the deck',
+//     type: 1,
+//     integration_types: [0, 1],
+//     contexts: [0, 1, 2],
+//     options: [
+//         {
+//             name: 'number',
+//             description: 'Number of cards to discard',
+//             type: 4,
+//             min_value: 1,
+//             max_value: 52
+//         }
+//     ]
+// }
+
+// const QUIET_YEAR_SETUP_COMMAND = {
+//     name: 'quiet-year-setup',
+//     description: 'Set up the deck for a game of The Quiet Year',
+//     type: 1,
+//     integration_types: [0, 1],
+//     contexts: [0, 1, 2],
+//     options: [
+//         {
+//             name: 'fleeting',
+//             description: 'True = a shorter game',
+//             type: 5
+//         }
+//     ]
+// };
+
+// const QUIET_YEAR_DISCARD_COMMAND = {
+//     name: 'quiet-year-discard',
+//     description: 'Discard cards from the top of The Quiet Year game deck',
+//     type: 1,
+//     integration_types: [0, 1],
+//     contexts: [0, 1, 2],
+//     options: [
+//         {
+//             name: 'number',
+//             description: 'Number of cards to discard',
+//             type: 4,
+//             min_value: 1,
+//             max_value: 52
+//         }
+//     ]
+// };
+
+const ALL_COMMANDS = [ROLL_COMMAND, R_COMMAND, PR_COMMAND, CPR_COMMAND, REGISTER_COMMAND, XP_COMMAND]
 
 InstallGlobalCommands(process.env.APP_ID, ALL_COMMANDS);

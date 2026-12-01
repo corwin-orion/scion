@@ -13,6 +13,8 @@ import { drawCardsFromDeck, getPokerCardByNumber, getNewPokerDeck, shuffleDeck, 
 import { getNewQuietYearDeck, getQuietYearCardByNumber, getNewFleetingYearDeck } from './features/quiet-year.js';
 import { parseRollExpression } from './features/dice.js';
 import { google } from 'googleapis';
+import { LOG_SESSION_MODAL } from './modals/log-session-modal.js';
+import { getModalFields, parseXP, parseGold, sanitizeMagicItems } from './helpers/logSessionHelpers.js';
 
 // Create an express app
 const app = express();
@@ -336,6 +338,11 @@ app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async fun
             return;
         }
 
+        // "log-session" command
+        if (name === 'log-session') {
+            return res.send(LOG_SESSION_MODAL);
+        }
+
         // "reset-deck" command
         if (name === 'reset-deck') {
             try {
@@ -580,6 +587,198 @@ app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async fun
 
         console.error(`unknown command: ${name}`);
         return res.status(400).json({ error: 'unknown command' });
+    }
+
+    /**
+    * Handle Session Log modal submissions
+    */
+    if (
+        type === InteractionType.MODAL_SUBMIT &&
+        data.custom_id === 'session_log_modal'
+    ) {
+        // Defer the response privately while writing to Google Sheets.
+        res.send({
+            type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+            data: {
+                flags: InteractionResponseFlags.EPHEMERAL,
+            },
+        });
+
+        try {
+            const user = req.body.member?.user || req.body.user;
+
+            if (!user?.username) {
+                throw new Error('Could not retrieve the DM username.');
+            }
+
+            const fields = getModalFields(data.components || []);
+
+            // Retrieve submitted values.
+            const attendeeIds = fields.attendees?.values || [];
+            const rank = fields.rank_select?.values?.[0];
+            const xp = parseXP(fields.xp_earned?.value);
+            const gold = parseGold(fields.gold_earned?.value);
+            const magicItems = sanitizeMagicItems(fields.magic_items?.value);
+
+            // Validate required fields.
+            if (attendeeIds.length === 0) {
+                throw new Error('No attendees were selected.');
+            }
+
+            if (!['1', '2', '3', '4', '5'].includes(rank)) {
+                throw new Error('Invalid session rank.');
+            }
+
+            // Resolve attendee IDs into their permanent Discord usernames.
+            const resolvedUsers = data.resolved?.users || {};
+
+            const attendees = attendeeIds.map(id => {
+                const attendee = resolvedUsers[id];
+
+                if (!attendee?.username) {
+                    throw new Error(`Could not resolve attendee ${id}.`);
+                }
+
+                return attendee.username;
+            });
+
+            // Check which attendees are not registered in the Players tab.
+            // This check does not prevent the session from being logged if it fails.
+            let unregisteredAttendees = [];
+
+            try {
+                const playersResponse = await sheets.spreadsheets.values.get({
+                    spreadsheetId: SPREADSHEET_ID,
+                    range: "'Players'!A:ZZ",
+                });
+
+                const playerRows = playersResponse.data.values || [];
+
+                if (playerRows.length === 0) {
+                    throw new Error('The Players tab does not contain a header row.');
+                }
+
+                const playerHeaders = playerRows[0].map(header =>
+                    String(header || '').trim().toLowerCase()
+                );
+
+                const discordUsernameCol = playerHeaders.indexOf('discord username');
+
+                if (discordUsernameCol === -1) {
+                    throw new Error('Could not find Discord username column in Players tab.');
+                }
+
+                const registeredUsernames = new Set(
+                    playerRows.slice(1).map(row =>
+                        String(row[discordUsernameCol] || '').trim().toLowerCase()
+                    )
+                );
+
+                unregisteredAttendees = attendees.filter(username =>
+                    !registeredUsernames.has(username.trim().toLowerCase())
+                );
+
+            } catch (err) {
+                console.error('Could not check player registrations:', err);
+            }
+
+            // Read the Sessions tab to locate columns by header.
+            const response = await sheets.spreadsheets.values.get({
+                spreadsheetId: SPREADSHEET_ID,
+                range: "'Sessions'!A:ZZ",
+            });
+
+            const rows = response.data.values || [];
+
+            if (rows.length === 0) {
+                throw new Error('The Sessions tab does not contain a header row.');
+            }
+
+            const headers = rows[0].map(header =>
+                String(header || '').trim().toLowerCase()
+            );
+
+            const requiredHeaders = [
+                'dm',
+                'attendees',
+                'session rank',
+                'xp',
+                'gold',
+                'magic items',
+            ];
+
+            const columnIndexes = {};
+
+            for (const header of requiredHeaders) {
+                const index = headers.indexOf(header);
+
+                if (index === -1) {
+                    throw new Error(`Missing Sessions column: ${header}`);
+                }
+
+                columnIndexes[header] = index;
+            }
+
+            // Construct a row matching the spreadsheet's column order.
+            const newRow = Array(headers.length).fill('');
+
+            newRow[columnIndexes['dm']] = user.username;
+            newRow[columnIndexes['attendees']] = attendees.map(username => `\`${username}\``).join(', ');
+            newRow[columnIndexes['session rank']] = Number(rank);
+            newRow[columnIndexes['xp']] = xp;
+            newRow[columnIndexes['gold']] = gold;
+            newRow[columnIndexes['magic items']] = magicItems;
+
+            // Append the session to the spreadsheet.
+            await sheets.spreadsheets.values.append({
+                spreadsheetId: SPREADSHEET_ID,
+                range: "'Sessions'!A:ZZ",
+                valueInputOption: 'RAW',
+                insertDataOption: 'INSERT_ROWS',
+                requestBody: {
+                    values: [newRow],
+                },
+            });
+
+            // Build the optional registration warning.
+            const registrationWarning = unregisteredAttendees.length > 0
+                ? `\n\n**Unregistered players:** ${unregisteredAttendees.map(username => `\`${username}\``).join(', ')}`
+                : '';
+
+            // Confirm successful submission.
+            await DiscordRequest(
+                `webhooks/${process.env.APP_ID}/${req.body.token}`,
+                {
+                    method: 'POST',
+                    body: {
+                        content:
+                            `Session successfully logged!\n` +
+                            `**DM:** ${user.username}\n` +
+                            `**Attendees:** ${attendees.map(username => `\`${username}\``).join(', ')}\n` +
+                            `**Rank:** ${rank}\n` +
+                            `**XP:** ${xp}` +
+                            registrationWarning,
+                        flags: InteractionResponseFlags.EPHEMERAL,
+                    },
+                }
+            );
+
+        } catch (err) {
+            console.error('Session logging error:', err);
+
+            await DiscordRequest(
+                `webhooks/${process.env.APP_ID}/${req.body.token}`,
+                {
+                    method: 'POST',
+                    body: {
+                        content: `Failed to log the session: ${err.message}`,
+                        flags: InteractionResponseFlags.EPHEMERAL,
+                    },
+                }
+            );
+        }
+
+        return;
     }
 
     /**

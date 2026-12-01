@@ -130,6 +130,15 @@ const XP_COMMAND = {
     ],
 };
 
+const LOG_SESSION_COMMAND = {
+    name: 'log-session',
+    description: 'Fill out a post-session log.',
+    type: 1,
+    integration_types: [0, 1],
+    contexts: [0, 1, 2],
+    options: [],
+}
+
 // // Poker deck commands
 // const RESET_DECK_COMMAND = {
 //     name: 'reset-deck',
@@ -213,6 +222,6 @@ const XP_COMMAND = {
 //     ]
 // };
 
-const ALL_COMMANDS = [ROLL_COMMAND, R_COMMAND, PR_COMMAND, CPR_COMMAND, REGISTER_COMMAND, XP_COMMAND]
+const ALL_COMMANDS = [ROLL_COMMAND, R_COMMAND, PR_COMMAND, CPR_COMMAND, REGISTER_COMMAND, XP_COMMAND, LOG_SESSION_COMMAND]
 
 InstallGlobalCommands(process.env.APP_ID, ALL_COMMANDS);

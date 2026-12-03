@@ -38,6 +38,19 @@ const sheets = google.sheets({
     auth: googleAuth,
 });
 
+function columnToLetter(columnIndex) {
+    let column = columnIndex + 1;
+    let letters = '';
+
+    while (column > 0) {
+        const remainder = (column - 1) % 26;
+        letters = String.fromCharCode(65 + remainder) + letters;
+        column = Math.floor((column - 1) / 26);
+    }
+
+    return letters;
+}
+
 /**
  * Interactions endpoint URL where Discord will send HTTP requests
  * Parse request body and verifies incoming requests using discord-interactions package
@@ -170,9 +183,14 @@ app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async fun
                 );
 
                 const discordCol = headers.indexOf('discord username');
+                const timestampCol = headers.indexOf('timestamp');
 
                 if (discordCol === -1) {
                     throw new Error('Could not find the Discord username column.');
+                }
+
+                if (timestampCol === -1) {
+                    throw new Error('Could not find the Timestamp column.');
                 }
 
                 const username = user.username.trim();
@@ -198,18 +216,29 @@ app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async fun
                     return;
                 }
 
-                // Create a blank row, placing the username in the correct column.
-                const newRow = Array(headers.length).fill('');
-                newRow[discordCol] = username;
+                const emptyUsernameRow = rows.findIndex((row, index) =>
+                    index > 0 && !String(row[discordCol] || '').trim()
+                );
+                const sheetRow = emptyUsernameRow === -1
+                    ? rows.length + 1
+                    : emptyUsernameRow + 1;
+                const timestamp = new Date().toISOString();
 
-                // Append the new player to the Players tab.
-                await sheets.spreadsheets.values.append({
+                // Update only these cells so other values in the row are preserved.
+                await sheets.spreadsheets.values.batchUpdate({
                     spreadsheetId: SPREADSHEET_ID,
-                    range: "'Players'!A:ZZ",
-                    valueInputOption: 'RAW',
-                    insertDataOption: 'INSERT_ROWS',
                     requestBody: {
-                        values: [newRow],
+                        valueInputOption: 'RAW',
+                        data: [
+                            {
+                                range: `'Players'!${columnToLetter(discordCol)}${sheetRow}`,
+                                values: [[username]],
+                            },
+                            {
+                                range: `'Players'!${columnToLetter(timestampCol)}${sheetRow}`,
+                                values: [[timestamp]],
+                            },
+                        ],
                     },
                 });
 
@@ -224,6 +253,8 @@ app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async fun
                         },
                     }
                 );
+
+                updateFormOptions(null, oldUsername, newUsername);
 
             } catch (err) {
                 console.error('Register command error:', err);
@@ -705,6 +736,7 @@ app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async fun
                 'xp',
                 'gold',
                 'magic items',
+                'timestamp',
             ];
 
             const columnIndexes = {};
@@ -723,11 +755,12 @@ app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async fun
             const newRow = Array(headers.length).fill('');
 
             newRow[columnIndexes['dm']] = user.username;
-            newRow[columnIndexes['attendees']] = attendees.map(username => `\`${username}\``).join(', ');
+            newRow[columnIndexes['attendees']] = attendees.join(', ');
             newRow[columnIndexes['session rank']] = Number(rank);
             newRow[columnIndexes['xp']] = xp;
             newRow[columnIndexes['gold']] = gold;
             newRow[columnIndexes['magic items']] = magicItems;
+            newRow[columnIndexes['timestamp']] = new Date().toISOString();
 
             // Append the session to the spreadsheet.
             await sheets.spreadsheets.values.append({
@@ -753,7 +786,7 @@ app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async fun
                     body: {
                         content:
                             `Session successfully logged!\n` +
-                            `**DM:** ${user.username}\n` +
+                            `**DM:** \`${user.username}\`\n` +
                             `**Attendees:** ${attendees.map(username => `\`${username}\``).join(', ')}\n` +
                             `**Rank:** ${rank}\n` +
                             `**XP:** ${xp}` +
